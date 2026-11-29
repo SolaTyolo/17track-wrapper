@@ -10,10 +10,10 @@ import (
 // TrackingEvent is one logistics scan / status line for a package
 // (aligned with 17TRACK providers[].events).
 type TrackingEvent struct {
-	EventID          int64     `json:"event_id,omitempty"`
-	PackageID        int64     `json:"package_id"`
-	TrackingNumber   string    `json:"tracking_number"`
-	EventTime        time.Time `json:"event_time"`
+	EventID        int64     `json:"event_id,omitempty"`
+	PackageID      int64     `json:"package_id"`
+	TrackingNumber string    `json:"tracking_number"`
+	EventTime      time.Time `json:"event_time"`
 	// TimeISO / Timezone preserve 17TRACK local wall clock for UI (not browser TZ).
 	TimeISO          string    `json:"time_iso,omitempty"`
 	Timezone         string    `json:"timezone,omitempty"`
