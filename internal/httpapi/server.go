@@ -78,6 +78,7 @@ func (s *Server) routeTable() []route {
 
 		{"POST /v1/packages/register", s.register},
 		{"POST /v1/packages/cancel", s.cancel},
+		{"POST /v1/packages/retrack", s.retrack},
 		{"POST /v1/packages/refresh", s.refresh},
 		{"POST /v1/packages/change-carrier", s.changeCarrier},
 		{"POST /v1/packages/restore", s.restore},
@@ -126,6 +127,14 @@ func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w)(s.svc.Cancel(r.Context(), in))
+}
+
+func (s *Server) retrack(w http.ResponseWriter, r *http.Request) {
+	var in domain.RetrackInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	respond(w)(s.svc.Retrack(r.Context(), in))
 }
 
 func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {

@@ -28,6 +28,8 @@ const (
 	CodeAlreadyRegistered = -18019901 // The tracking number {0} has been registered, don't need to repeat registration.
 	CodeNotRegistered     = -18019902 // The tracking number {0} does not register, please register first.
 	CodeCarrierUndetected = -18019903 // Carrier cannot be detected.
+	CodeRetrackNotAllowed = -18019904 // Only stopped numbers can be re-tracked.
+	CodeRetrackOnce       = -18019905 // Each tracking number can only be re-tracked once.
 	CodeStopNotAllowed    = -18019906 // Only tracking numbers that are being tracked can be stopped.
 
 	CodeStateConflict      = -28019001 // Subscription state does not allow the operation.

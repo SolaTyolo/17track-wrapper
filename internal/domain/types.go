@@ -84,6 +84,11 @@ type CancelInput struct {
 	Items []sdk.TrackNumber `json:"items"`
 }
 
+// RetrackInput is POST /retrack body (17TRACK /retrack items).
+type RetrackInput struct {
+	Items []sdk.TrackNumber `json:"items"`
+}
+
 // ChangeCarrierItemInput is the 17TRACK /changecarrier item; carrier_old defaults to
 // the stored carrier.
 type ChangeCarrierItemInput = sdk.ChangeCarrierItem

@@ -401,6 +401,46 @@ func TestStopStaleAndRetrack(t *testing.T) {
 	}
 }
 
+func TestRetrackAPI(t *testing.T) {
+	svc, repo, fs, _ := newTestService(t)
+	idle := registerOne(t, svc, "RETRACK-OK")
+	delivered := registerOne(t, svc, "RETRACK-DELIVERED")
+	old := time.Now().Add(-40 * 24 * time.Hour)
+	repo.pkgs[idle].SubscriptionStatus = domain.SubStopped
+	repo.pkgs[idle].LatestEventTime = &old
+	repo.pkgs[delivered].SubscriptionStatus = domain.SubStopped
+	repo.pkgs[delivered].Status = domain.StatusDelivered
+
+	res, err := svc.Retrack(context.Background(), domain.RetrackInput{
+		Items: []sdk.TrackNumber{{Number: "RETRACK-OK"}, {Number: "RETRACK-DELIVERED"}, {Number: "MISSING"}},
+	})
+	if err != nil {
+		t.Fatalf("Retrack: %v", err)
+	}
+	if len(res.Accepted) != 1 || res.Accepted[0].Number != "RETRACK-OK" {
+		t.Fatalf("accepted = %+v", res.Accepted)
+	}
+	if len(res.Rejected) != 2 {
+		t.Fatalf("rejected = %+v", res.Rejected)
+	}
+	if got := repo.pkgs[idle]; got.SubscriptionStatus != domain.SubTracking || !got.IsRetracked {
+		t.Fatalf("idle = %+v", got)
+	}
+	if len(fs.retracked) != 1 || fs.retracked[0] != "RETRACK-OK" {
+		t.Fatalf("sdk retracked = %v", fs.retracked)
+	}
+
+	again, err := svc.Retrack(context.Background(), domain.RetrackInput{
+		Items: []sdk.TrackNumber{{Number: "RETRACK-OK"}},
+	})
+	if err != nil {
+		t.Fatalf("second Retrack: %v", err)
+	}
+	if len(again.Rejected) != 1 || again.Rejected[0].Error == nil || again.Rejected[0].Error.Code != domain.CodeRetrackOnce {
+		t.Fatalf("second = %+v", again.Rejected)
+	}
+}
+
 func TestChangeCarrierSingleAndBatch(t *testing.T) {
 	svc, repo, fs, obs := newTestService(t)
 	id1 := registerOne(t, svc, "TN-CC-1")

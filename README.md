@@ -27,6 +27,7 @@ Contract: [`api/openapi.yaml`](api/openapi.yaml), also served at `GET /openapi.y
 | --- | --- | --- |
 | `POST` | `/v1/packages/register` | Register up to 40 numbers: `items[]` are 17TRACK `/register` items plus `external_ref`, `new_generation`. An unfinished number is rejected with `-18019901` |
 | `POST` | `/v1/packages/cancel` | Stop tracking `items[]` of `{number}` (17TRACK `/stoptrack`) |
+| `POST` | `/v1/packages/retrack` | Restart STOPPED undelivered numbers once (`items[]` of `{number}`; 17TRACK `/retrack`) |
 | `POST` | `/v1/packages/refresh` | Pull latest from 17TRACK `{number}` (restores from archive first) |
 | `POST` | `/v1/packages/change-carrier` | `items[]` are 17TRACK `/changecarrier` items |
 | `POST` | `/v1/packages/restore` | Move an archived generation's events back to hot storage `{package_id}` |

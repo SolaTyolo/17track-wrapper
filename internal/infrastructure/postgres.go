@@ -187,7 +187,56 @@ func (r *PostgresRepository) ListPackages(ctx context.Context, f domain.ListPack
 		args = append(args, f.Offset)
 		sql += fmt.Sprintf(" OFFSET $%d", len(args))
 	}
-	return r.queryPackages(ctx, sql, args...)
+	items, err := r.queryPackages(ctx, sql, args...)
+	if err != nil || len(items) == 0 {
+		return items, err
+	}
+	if err := r.attachLatestEventLocal(ctx, items); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+// attachLatestEventLocal copies the newest event's local wall clock onto each
+// package so list UIs can show it without shifting into the viewer timezone.
+func (r *PostgresRepository) attachLatestEventLocal(ctx context.Context, pkgs []domain.Package) error {
+	ids := make([]int64, len(pkgs))
+	for i := range pkgs {
+		ids[i] = pkgs[i].PackageID
+	}
+	rows, err := r.db.Query(ctx, `
+SELECT DISTINCT ON (package_id) package_id, COALESCE(time_iso, ''), COALESCE(timezone, '')
+FROM tracking.tracking_event
+WHERE package_id = ANY($1)
+ORDER BY package_id, event_time DESC, event_id DESC`, ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type localClock struct {
+		iso, tz string
+	}
+	byID := make(map[int64]localClock, len(pkgs))
+	for rows.Next() {
+		var id int64
+		var clock localClock
+		if err := rows.Scan(&id, &clock.iso, &clock.tz); err != nil {
+			return err
+		}
+		byID[id] = clock
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range pkgs {
+		clock, ok := byID[pkgs[i].PackageID]
+		if !ok {
+			continue
+		}
+		pkgs[i].LatestEventTimeISO = strings.TrimSpace(clock.iso)
+		pkgs[i].LatestEventTimezone = strings.TrimSpace(clock.tz)
+	}
+	return nil
 }
 
 func (r *PostgresRepository) ListPackageGenerations(ctx context.Context, trackingNumber string) ([]domain.Package, error) {

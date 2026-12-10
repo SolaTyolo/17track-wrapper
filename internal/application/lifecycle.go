@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	sdk "github.com/SolaTyolo/17track-sdk"
@@ -181,6 +182,143 @@ func (s *Service) StopStale(ctx context.Context) (int, error) {
 		return nil
 	})
 	return n, err
+}
+
+// Retrack restarts STOPPED, undelivered, unarchived packages once (17TRACK /retrack).
+func (s *Service) Retrack(ctx context.Context, in domain.RetrackInput) (domain.BatchResult, error) {
+	if err := checkBatch(len(in.Items)); err != nil {
+		return domain.BatchResult{}, err
+	}
+	results := make([]domain.ItemResult, len(in.Items))
+	todoIdx := make([]int, 0, len(in.Items))
+	todo := make([]domain.Package, 0, len(in.Items))
+	for i, item := range in.Items {
+		tn := strings.TrimSpace(item.Number)
+		out := domain.ItemResult{Number: tn, Carrier: item.Carrier}
+		if tn == "" {
+			out.Reject(domain.ErrRequired("number"))
+			results[i] = out
+			continue
+		}
+		pkg, err := s.repo.GetPackageByTrackingNumber(ctx, tn)
+		if err != nil {
+			out.Reject(notRegistered(tn, err))
+			results[i] = out
+			continue
+		}
+		out.PackageID, out.Carrier, out.SubscriptionStatus = pkg.PackageID, pkg.Carrier, pkg.SubscriptionStatus
+		if reason := retrackRejectReason(pkg); reason != nil {
+			out.RejectWith(*reason)
+			results[i] = out
+			continue
+		}
+		results[i] = out
+		todoIdx = append(todoIdx, i)
+		todo = append(todo, *pkg)
+	}
+	if len(todo) == 0 {
+		return domain.SplitResults(results), nil
+	}
+
+	client, err := s.client()
+	if err != nil || client == nil {
+		for _, i := range todoIdx {
+			results[i].Reject(domain.Errorf(domain.ErrNotConfigured, domain.CodeInternal, "17TRACK unavailable"))
+		}
+		return domain.SplitResults(results), nil
+	}
+	refs := make([]sdk.TrackNumber, len(todo))
+	for i, it := range todo {
+		refs[i] = trackRef(it)
+	}
+	res, err := client.Retrack(ctx, refs)
+	if err != nil {
+		body := upstreamError(err)
+		for _, i := range todoIdx {
+			results[i].RejectWith(body)
+		}
+		return domain.SplitResults(results), nil
+	}
+	if res == nil {
+		for _, i := range todoIdx {
+			results[i].RejectWith(domain.ErrorBody{
+				Code:    domain.CodeInternal,
+				Message: "17TRACK did not accept retrack",
+			})
+		}
+		return domain.SplitResults(results), nil
+	}
+	ok := make(map[string]bool, len(res.Accepted))
+	for _, a := range res.Accepted {
+		ok[a.Number] = true
+	}
+	rejected := make(map[string]sdk.RejectedItem, len(res.Rejected))
+	for _, r := range res.Rejected {
+		rejected[r.Number] = r
+	}
+	for j, pkg := range todo {
+		i := todoIdx[j]
+		if r, hit := rejected[pkg.TrackingNumber]; hit {
+			results[i].RejectWith(rejectBody(r))
+			continue
+		}
+		if _, hit := ok[pkg.TrackingNumber]; !hit {
+			results[i].RejectWith(domain.ErrorBody{
+				Code:    domain.CodeInternal,
+				Message: "17TRACK did not accept retrack",
+			})
+			continue
+		}
+		updated, applied, err := s.update(ctx, byID(pkg.PackageID),
+			func(p *domain.Package) bool {
+				return p.SubscriptionStatus == domain.SubStopped && !p.IsArchived && !p.IsRetracked
+			},
+			func(p *domain.Package) {
+				p.IsRetracked = true
+				p.SubscriptionStatus = domain.SubTracking
+			})
+		if err != nil {
+			results[i].Reject(err)
+			continue
+		}
+		if !applied {
+			results[i].RejectWith(domain.ErrorBody{
+				Code:    domain.CodeStateConflict,
+				Message: "subscription changed concurrently; retry",
+			})
+			continue
+		}
+		results[i].PackageID = updated.PackageID
+		results[i].Carrier = updated.Carrier
+		results[i].SubscriptionStatus = updated.SubscriptionStatus
+		_ = s.notify(ctx, Update{Package: *updated})
+	}
+	return domain.SplitResults(results), nil
+}
+
+func retrackRejectReason(pkg *domain.Package) *domain.ErrorBody {
+	if pkg.IsArchived {
+		return &domain.ErrorBody{Code: domain.CodeStateConflict, Message: "archived packages cannot be retracked"}
+	}
+	if pkg.IsRetracked {
+		return &domain.ErrorBody{
+			Code:    domain.CodeRetrackOnce,
+			Message: "Each tracking number can only be re-tracked once.",
+		}
+	}
+	if pkg.IsDelivered() {
+		return &domain.ErrorBody{
+			Code:    domain.CodeStateConflict,
+			Message: "delivered packages cannot be retracked",
+		}
+	}
+	if pkg.SubscriptionStatus != domain.SubStopped {
+		return &domain.ErrorBody{
+			Code:    domain.CodeRetrackNotAllowed,
+			Message: "Retrack is not allowed. You can only retrack stopped number.",
+		}
+	}
+	return nil
 }
 
 // RetrackStopped restarts STOPPED, undelivered, unarchived packages once.

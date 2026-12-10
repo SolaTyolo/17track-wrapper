@@ -30,6 +30,10 @@ type Package struct {
 	LatestEventTime     *time.Time `json:"latest_event_time,omitempty"`
 	LatestEventDesc     string     `json:"latest_event_desc,omitempty"`
 	LatestEventLocation string     `json:"latest_event_location,omitempty"`
+	// LatestEventTimeISO / LatestEventTimezone come from the newest tracking_event
+	// on list reads. They are not package columns. UIs show this wall clock as-is.
+	LatestEventTimeISO  string `json:"latest_event_time_iso,omitempty"`
+	LatestEventTimezone string `json:"latest_event_timezone,omitempty"`
 
 	IsArchived     bool       `json:"is_archived"`
 	ArchiveKey     string     `json:"archive_key,omitempty"`
