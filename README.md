@@ -17,7 +17,7 @@ TRACKING_ROLE=worker go run ./cmd/tracking   # worker: cron jobs + asynq consume
 TRACKING_ROLE=all go run ./cmd/tracking      # both in one process (local dev)
 ```
 
-The worker runs the jobs in-process (sync stale TRACKING packages, stop stale, retrack, retry stuck registers, archive) and consumes 17TRACK pushes, register retries and shipment callbacks from Redis, so it needs the same DB / 17TRACK / archive env as the API.
+The worker runs the jobs in-process (sync stale TRACKING packages, stop stale, retrack, retry stuck registers, archive) and consumes 17TRACK pushes, register retries and outbound webhooks from Redis, so it needs the same DB / 17TRACK / archive env as the API.
 
 ## HTTP API
 
@@ -35,7 +35,7 @@ Contract: [`api/openapi.yaml`](api/openapi.yaml), also served at `GET /openapi.y
 | `GET` | `/v1/packages/events` | One generation + events: `?package_id=`, `?number=&external_ref=` or `?number=` (current); archived ones are read from cold storage |
 | `GET` | `/v1/packages/history` | Every generation of a number, newest first (`&events=true` to include events) |
 | `GET` | `/v1/packages/route` | GeoJSON route from stored event coordinates (same lookup as events) |
-| `GET` | `/v1/carriers` | 17TRACK carrier keys (`ENABLE_MOCK=true` appends NOP key `900001`; register with that key seeds a TRACKING_UPDATED webhook with fake events) |
+| `GET` | `/v1/carriers` | 17TRACK carrier keys |
 | `POST` | `/v1/webhooks/17track` | 17TRACK push (sync fallback; normally via the event bus). Non-2xx on failure so the gateway retries |
 | `GET` | `/healthz`, `/readyz`, `/openapi.yaml` | Liveness / readiness (DB ping) / contract (no auth) |
 
@@ -43,15 +43,15 @@ Contract: [`api/openapi.yaml`](api/openapi.yaml), also served at `GET /openapi.y
 
 ## Recycled tracking numbers
 
-Carriers reuse numbers, so each `tracking.package` row is one **generation** of a number; only the current one (`superseded_at IS NULL`) is unique. Registering a number whose current generation is finished (delivered and no longer tracked, cancelled, or archived) for a different `external_ref` — or archived at all, or with `new_generation: true` — deletes the old 17TRACK registration, supersedes the old row and creates a new one. Webhooks, polling and jobs only touch current generations. Older ones stay queryable by `package_id` (returned by register and every callback, so upstream should store it), by `number` + `external_ref`, or through `/v1/packages/history`.
+Carriers reuse numbers, so each `tracking.package` row is one **generation** of a number; only the current one (`superseded_at IS NULL`) is unique. Registering a number whose current generation is finished (delivered and no longer tracked, cancelled, or archived) for a different `external_ref` — or archived at all, or with `new_generation: true` — deletes the old 17TRACK registration, supersedes the old row and creates a new one. Webhooks, polling and jobs only touch current generations. Older ones stay queryable by `package_id` (returned by register and every webhook, so upstream should store it), by `number` + `external_ref`, or through `/v1/packages/history`.
 
 ## Archive
 
-With `ARCHIVE_ENABLED=true`, the worker moves the events of inactive packages (not `REGISTERING` / `TRACKING`) untouched for `ARCHIVE_RETENTION_DAYS` (default 100) to S3-compatible storage (`S3_ENDPOINT` + keys) at `tracking-events/<number>/<package_id>.json` and deletes the hot event rows. The package row itself (with `archive_key`) stays in Postgres, so every lookup above still resolves the generation. Archived events stay readable without restoring; `POST /v1/packages/restore` (or a refresh) brings them back and restarts the retention clock.
+With `ARCHIVE_ENABLED=true`, the worker moves the events of inactive packages (not `REGISTERING` / `TRACKING`) untouched for `ARCHIVE_RETENTION_DAYS` (default 100) to S3-compatible storage (`S3_ENDPOINT`, `S3_BUCKET` + keys) at `tracking-events/<number>/<package_id>.json` and deletes the hot event rows. The package row itself (with `archive_key`) stays in Postgres, so every lookup above still resolves the generation. Archived events stay readable without restoring; `POST /v1/packages/restore` (or a refresh) brings them back and restarts the retention clock.
 
-## Shipment callback
+## Webhook
 
-Set `SHIPMENT_CALLBACK_URL` to POST package updates to the backend (header `X-Tracking-Callback-Secret`). Updates are sent only when events were added or status / sub_status / subscription / carrier / return type changed. The payload carries `package_id`, `carrier`, the full `package`, `new_events`, the raw 17TRACK `parsed` detail and `occurred_at` (lets the receiver drop out-of-order deliveries). With Redis the API enqueues on `internal.shipment_callback` and the worker delivers with retries.
+Set `WEBHOOK_URL` to POST package updates to your receiver. When `WEBHOOK_SECRET` is set, it is sent in the `X-Webhook-Secret` header. Updates are sent only when events were added or status / sub_status / subscription / carrier / return type changed, and when a deferred register finishes. The payload carries `package_id`, `carrier`, the full `package`, `new_events`, the raw 17TRACK `parsed` detail and `occurred_at` (lets the receiver drop out-of-order deliveries). With Redis the API enqueues on `internal.tracking_webhook` and the worker delivers with retries.
 
 ## CI / Release
 
@@ -59,6 +59,8 @@ Set `SHIPMENT_CALLBACK_URL` to POST package updates to the backend (header `X-Tr
 | --- | --- | --- |
 | `CI` | PR / push `main` | gofmt, vet, golangci-lint, race tests, build |
 | `Docs` | push `main` (openapi) / manual | publish Redoc site to GitHub Pages |
-| `Release` | push `vX.Y.Z` tag / GitHub Release / manual | build & push `ccr…/solat/tracking:vX.Y.Z` |
+| `Release` | manual `workflow_dispatch` only | build & push `ccr…/solat/tracking:<tag>` |
+
+Image publish is manual from GitHub Actions → **Release**. GitHub does not auto-release on tag or GitHub Release. After the public image is pushed, wrap it as `befship/tracking` from befship-backend.
 
 Repo secrets: `CCR_USERNAME`, `CCR_PASSWORD`.

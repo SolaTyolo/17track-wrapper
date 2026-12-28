@@ -267,7 +267,9 @@ func packageFilterConds(f domain.ListPackagesFilter) ([]string, []any) {
 		args = append(args, v)
 		conds = append(conds, fmt.Sprintf(cond, len(args)))
 	}
-	if !f.IncludeSuperseded {
+	if len(f.PackageIDs) > 0 {
+		add("package_id = ANY($%d)", f.PackageIDs)
+	} else if !f.IncludeSuperseded {
 		conds = append(conds, currentGeneration)
 	}
 	if len(f.Statuses) > 0 {

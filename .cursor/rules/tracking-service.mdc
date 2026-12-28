@@ -15,7 +15,7 @@ Module: `github.com/SolaTyolo/parcel-tracking`
 - SQL lives flat under `migrations/*.sql` (no `ddl/` subfolder); embedded via `migrations.DDL` and applied on `cmd/tracking` startup into `tracking.schema_migrations`.
 - Unit of tracking: a **package generation**. Carriers recycle numbers, so `tracking_number` is unique only among current generations (`superseded_at IS NULL`); lookups "by number" mean the current generation, history goes by `package_id`. Do **not** reintroduce `tenant_id` on `tracking.package`.
 - API / storage use 17TRACK names and the 17TRACK `carrier` int key; no carrier alias layer.
-- Outbound package updates go only via `ShipmentProjector` (`SHIPMENT_CALLBACK_URL`) — no per-package `tenant_webhook_url`.
+- Outbound package updates go only via `webhook.Sender` (`WEBHOOK_URL`) — no per-package `tenant_webhook_url`.
 - Prefer mirroring only 17TRACK fields the service actually uses; avoid dump-only misc columns unless product needs them.
 - Archived events live at `tracking-events/<number>/<package_id>.json` on S3-compatible storage (`S3_ENDPOINT` + keys; no obj-gateway); the package row (with `archive_key`) never leaves Postgres.
 

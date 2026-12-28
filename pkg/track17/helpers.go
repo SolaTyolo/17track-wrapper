@@ -27,7 +27,7 @@ func TokenFromEnv() string {
 	return strings.TrimSpace(os.Getenv(EnvSecret))
 }
 
-// ClientOptionsFromEnv returns SDK options from env (e.g. TRACK17_BASE_URL for mocks).
+// ClientOptionsFromEnv returns SDK options from env (TRACK17_BASE_URL overrides the API endpoint).
 func ClientOptionsFromEnv() []sdk.Option {
 	if base := strings.TrimSpace(os.Getenv(EnvBaseURL)); base != "" {
 		return []sdk.Option{sdk.WithBaseURL(base)}

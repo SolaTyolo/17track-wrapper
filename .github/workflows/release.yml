@@ -1,11 +1,9 @@
-# 构建并推送 tracking 镜像到腾讯云 CCR
-# 镜像: ccr.ccs.tencentyun.com/solat/tracking:vX.Y.Z
+# 构建并推送 tracking public 镜像到腾讯云 CCR
+# 镜像: ccr.ccs.tencentyun.com/solat/tracking:<tag>
 # 镜像内单一二进制 /app/tracking：TRACKING_ROLE=api|worker|all；
 # /app/tracking-worker 是指向它的软链，默认 worker 角色（cron/asynq）
 #
-# push tag vX.Y.Z    → tag=vX.Y.Z
-# release published  → tag=<GitHub Release tag>（须为 vX.Y.Z）
-# workflow_dispatch  → 手动重打已有 git tag（须为 vX.Y.Z）
+# 不自动触发。手动发布: GitHub Actions → Release（workflow_dispatch）。
 #
 # 仓库 Secrets:
 #   CCR_USERNAME  — 腾讯云账号 UIN / CCR 用户名
@@ -18,11 +16,6 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - "v*.*.*"
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -50,17 +43,8 @@ jobs:
       - name: Resolve version tag
         id: ver
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            RAW="${{ inputs.tag }}"
-            GIT_REF="refs/tags/${RAW#refs/tags/}"
-          elif [ "${{ github.event_name }}" = "release" ]; then
-            RAW="${{ github.event.release.tag_name }}"
-            GIT_REF="refs/tags/${RAW#refs/tags/}"
-          else
-            # push tags: v*.*.*
-            RAW="${{ github.ref_name }}"
-            GIT_REF="${{ github.ref }}"
-          fi
+          RAW="${{ inputs.tag }}"
+          GIT_REF="refs/tags/${RAW#refs/tags/}"
           RAW="${RAW#refs/tags/}"
           if [ -z "$RAW" ]; then
             echo "empty release/tag" >&2
@@ -72,12 +56,7 @@ jobs:
           fi
           echo "image_tag=$RAW" >> "$GITHUB_OUTPUT"
           echo "git_ref=$GIT_REF" >> "$GITHUB_OUTPUT"
-          if { [ "${{ github.event_name }}" = "release" ] && [ "${{ github.event.release.prerelease }}" != "true" ]; } \
-            || { [ "${{ github.event_name }}" = "push" ] && [[ "$RAW" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; }; then
-            echo "tag_latest=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag_latest=false" >> "$GITHUB_OUTPUT"
-          fi
+          echo "tag_latest=false" >> "$GITHUB_OUTPUT"
           echo "Resolved image_tag=$RAW git_ref=$GIT_REF"
 
       - name: Checkout
@@ -111,6 +90,11 @@ jobs:
           file: ./Dockerfile
           push: true
           platforms: linux/amd64
+          build-args: |
+            GOLANG_IMAGE=golang:1.26-alpine
+            ALPINE_IMAGE=alpine:3.20
+            GOPROXY=https://proxy.golang.org,direct
+            GOSUMDB=sum.golang.org
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

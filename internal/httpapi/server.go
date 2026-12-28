@@ -14,7 +14,6 @@ import (
 	"github.com/SolaTyolo/17track-wrapper/api"
 	"github.com/SolaTyolo/17track-wrapper/internal/application"
 	"github.com/SolaTyolo/17track-wrapper/internal/domain"
-	"github.com/SolaTyolo/17track-wrapper/pkg/config"
 	blog "github.com/SolaTyolo/17track-wrapper/pkg/log"
 	"github.com/SolaTyolo/17track-wrapper/pkg/track17"
 )
@@ -183,6 +182,16 @@ func (s *Server) listPackages(w http.ResponseWriter, r *http.Request) {
 	if v := q.Get("status"); v != "" {
 		f.Statuses = strings.Split(v, ",")
 	}
+	if v := q.Get("package_ids"); v != "" {
+		for _, part := range strings.Split(v, ",") {
+			id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+			if err != nil || id <= 0 {
+				fail(w, domain.ErrInvalidValue("package_ids"))
+				return
+			}
+			f.PackageIDs = append(f.PackageIDs, id)
+		}
+	}
 	limit, err1 := queryInt(q, "limit")
 	offset, err2 := queryInt(q, "offset")
 	beforeID, err3 := queryInt(q, "before_id")
@@ -244,7 +253,7 @@ type carrierItem struct {
 }
 
 func (s *Server) listCarriers(w http.ResponseWriter, _ *http.Request) {
-	list, err := track17.ListCarriersWithMock(config.EnableMock())
+	list, err := track17.ListCarriers()
 	if err != nil {
 		fail(w, err)
 		return

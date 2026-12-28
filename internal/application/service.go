@@ -83,12 +83,11 @@ func (s *Service) WithRegisterQueue(q domain.RegisterJobPublisher) *Service {
 	return s
 }
 
-// client returns the platform 17TRACK client (TRACK17_SECRET; Selective when ENABLE_MOCK).
+// client returns the platform 17TRACK client (TRACK17_SECRET).
 func (s *Service) client() (track17.Client, error) {
 	if s.sdk == nil {
 		return nil, domain.ErrNotConfigured
 	}
-	// Empty token is OK only for ENABLE_MOCK nop-carrier local (Selective.Token is non-empty).
 	if strings.TrimSpace(s.sdk.Token()) == "" {
 		return nil, domain.ErrNotConfigured
 	}
@@ -192,7 +191,11 @@ func (s *Service) ingest(ctx context.Context, find locator, batch *domain.EventB
 			return err
 		}
 		if opts.publish != nil && res.Notable() {
-			return s.notify(ctx, opts.publish(res))
+			u := opts.publish(res)
+			if batch != nil {
+				attachLatestClock(&u.Package, batch.Events)
+			}
+			return s.notify(ctx, u)
 		}
 		return nil
 	})
@@ -200,6 +203,19 @@ func (s *Service) ingest(ctx context.Context, find locator, batch *domain.EventB
 		return ingestResult{}, err
 	}
 	return res, nil
+}
+
+// attachLatestClock fills the latest event's local wall clock on an outbound snapshot.
+func attachLatestClock(p *domain.Package, events []domain.TrackingEvent) {
+	if p.LatestEventTime == nil {
+		return
+	}
+	for _, ev := range events {
+		if ev.EventTime.Equal(*p.LatestEventTime) && (ev.TimeISO != "" || ev.Timezone != "") {
+			p.LatestEventTimeISO, p.LatestEventTimezone = ev.TimeISO, ev.Timezone
+			return
+		}
+	}
 }
 
 // update re-reads the package under row lock and writes apply's changes when accept
@@ -358,18 +374,22 @@ func (s *Service) applyWebhook(ctx context.Context, tn, event string, hasData bo
 		batch = &b
 	}
 	now := time.Now().UTC()
-	_, err := s.ingest(ctx, byNumber(tn), batch, ingestOpts{
-		accept: func(p *domain.Package) bool { return p.IsActive() },
+	opts := ingestOpts{
+		// Archived events must be back in hot storage before new ones are merged.
+		accept: func(p *domain.Package) bool { return batch == nil || !p.IsArchived },
 		after: func(p *domain.Package) {
-			p.SubscriptionStatus = domain.SubTracking
+			// Inactive generations still take tracking data but keep their subscription.
+			if p.IsActive() {
+				p.SubscriptionStatus = domain.SubTracking
+				if event == domain.EventTrackingStopped {
+					p.SubscriptionStatus = domain.SubStopped
+				}
+			}
 			if batch != nil {
 				applyReturnToPackage(p, batch.Events, now)
 			}
 			// 17TRACK webhook TrackDetail.carrier is the resolved key (auto-detect / correct carrier).
 			applyResolvedCarrier(p, parsed.Carrier)
-			if event == domain.EventTrackingStopped {
-				p.SubscriptionStatus = domain.SubStopped
-			}
 			p.LastCallbackAt = &now
 		},
 		publish: func(r ingestResult) Update {
@@ -379,7 +399,15 @@ func (s *Service) applyWebhook(ctx context.Context, tn, event string, hasData bo
 			}
 			return u
 		},
-	})
+	}
+	res, err := s.ingest(ctx, byNumber(tn), batch, opts)
+	if err == nil && !res.Applied {
+		if _, err := s.Restore(ctx, res.Package.PackageID); err != nil {
+			return fmt.Errorf("restore: %w", err)
+		}
+		opts.accept = nil
+		_, err = s.ingest(ctx, byNumber(tn), batch, opts)
+	}
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil
 	}

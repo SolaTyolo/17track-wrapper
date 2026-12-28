@@ -322,6 +322,50 @@ func TestApplyWebhookStoppedMarksPackageAndNotifies(t *testing.T) {
 	}
 }
 
+func TestApplyWebhookInactiveKeepsSubscription(t *testing.T) {
+	for _, sub := range []string{domain.SubStopped, domain.SubCancelled, domain.SubClosed, domain.SubNeedsCarrier} {
+		t.Run(sub, func(t *testing.T) {
+			svc, repo, _, obs := newTestService(t)
+			id := registerOne(t, svc, "TN1")
+			repo.pkgs[id].SubscriptionStatus = sub
+
+			raw, _ := json.Marshal(map[string]any{"number": "TN1", "track_info": map[string]any{
+				"latest_status": map[string]any{"status": "Delivered"},
+			}})
+			if err := svc.ApplyWebhook(context.Background(), domain.WebhookApplyInput{
+				TrackingNo: "TN1", Raw: raw, Event: domain.EventTrackingStopped, CallbackSeq: "late",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			got := repo.pkgs[id]
+			if got.SubscriptionStatus != sub || !got.IsDelivered() {
+				t.Fatalf("pkg = %s / %s", got.SubscriptionStatus, got.Status)
+			}
+			if len(obs.updates) != 1 || !obs.updates[0].Pushed {
+				t.Fatalf("updates = %+v", obs.updates)
+			}
+		})
+	}
+}
+
+func TestApplyWebhookRestoresArchivedPackage(t *testing.T) {
+	repo, cold := newMemRepo(), &memCold{objs: map[string]domain.ArchiveSnapshot{}}
+	svc := NewService(repo, &fakeSDK{}, nil, cold, Options{})
+	id := registerOne(t, svc, "TN-AR")
+	push(t, svc, "TN-AR", "p1", [3]string{"2026-01-01T00:00:00Z", "", ""})
+	repo.pkgs[id].SubscriptionStatus = domain.SubStopped
+	repo.pkgs[id].UpdatedAt = time.Now().Add(-(DefaultArchiveRetentionDays + 1) * 24 * time.Hour)
+	if n, err := svc.ArchiveDuePackages(context.Background()); err != nil || n != 1 {
+		t.Fatalf("archive = %d %v", n, err)
+	}
+
+	push(t, svc, "TN-AR", "p2", [3]string{"2026-01-02T00:00:00Z", "", ""})
+	got := repo.pkgs[id]
+	if got.IsArchived || got.SubscriptionStatus != domain.SubStopped || len(repo.events[id]) != 2 {
+		t.Fatalf("pkg = %+v events=%d", got, len(repo.events[id]))
+	}
+}
+
 func TestApplyWebhookUnknownNumberIsIgnored(t *testing.T) {
 	svc, _, _, _ := newTestService(t)
 	if err := svc.ApplyWebhook(context.Background(), domain.WebhookApplyInput{TrackingNo: "nope", Raw: json.RawMessage(`{}`)}); err != nil {

@@ -33,7 +33,7 @@ type Update struct {
 	Pushed bool
 }
 
-// Observer receives package updates (e.g. the shipment projection).
+// Observer receives package updates (e.g. the outbound webhook).
 type Observer interface {
 	OnTrackingUpdate(ctx context.Context, u Update) error
 }
@@ -395,6 +395,7 @@ func (s *Service) RetryRegistering(ctx context.Context) (int, error) {
 				continue
 			}
 			if res := s.finishRegister(ctx, &pkg, false); res.SubscriptionStatus != domain.SubRegistering {
+				_ = s.notify(ctx, Update{Package: pkg})
 				n++
 			}
 		}

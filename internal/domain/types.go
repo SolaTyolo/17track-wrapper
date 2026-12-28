@@ -100,6 +100,8 @@ type ChangeCarrierInput struct {
 
 // ListPackagesFilter supports GET /packages.
 type ListPackagesFilter struct {
+	// PackageIDs selects these generations, superseded ones included.
+	PackageIDs         []int64
 	Statuses           []string
 	Carrier            *int
 	ExternalRef        string

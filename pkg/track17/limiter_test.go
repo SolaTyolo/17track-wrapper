@@ -12,8 +12,8 @@ import (
 func TestSharedLimitSpacesCallsAcrossClients(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	a := WithSharedLimit(WithRateLimit(NewNop(), 10), rdb, "t:rl").(*RateLimited)
-	b := WithSharedLimit(WithRateLimit(NewNop(), 10), rdb, "t:rl").(*RateLimited)
+	a := WithSharedLimit(WithRateLimit(NewClientFromToken("t"), 10), rdb, "t:rl").(*RateLimited)
+	b := WithSharedLimit(WithRateLimit(NewClientFromToken("t"), 10), rdb, "t:rl").(*RateLimited)
 
 	var waits []time.Duration
 	for _, c := range []*RateLimited{a, b, a} {
@@ -29,7 +29,7 @@ func TestSharedLimitSpacesCallsAcrossClients(t *testing.T) {
 }
 
 func TestSharedLimitFallsBackWithoutRedis(t *testing.T) {
-	c := WithSharedLimit(WithRateLimit(NewNop(), 10), nil, "t:rl")
+	c := WithSharedLimit(WithRateLimit(NewClientFromToken("t"), 10), nil, "t:rl")
 	if c.(*RateLimited).shared != nil {
 		t.Fatal("nil redis should keep the local limiter only")
 	}

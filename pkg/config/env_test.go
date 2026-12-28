@@ -27,14 +27,3 @@ func TestEventTaskType(t *testing.T) {
 		t.Fatalf("override = %q", got)
 	}
 }
-
-func TestEnableMock(t *testing.T) {
-	t.Setenv("ENABLE_MOCK", "")
-	if EnableMock() {
-		t.Fatal("default false")
-	}
-	t.Setenv("ENABLE_MOCK", "true")
-	if !EnableMock() {
-		t.Fatal("expected true")
-	}
-}

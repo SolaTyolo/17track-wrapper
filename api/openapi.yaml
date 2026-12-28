@@ -33,7 +33,7 @@ info:
     `new_generation: true` is set.
 
     Addressing a generation:
-    * `package_id`: exact. It is returned by register and by every callback; storing it is recommended.
+    * `package_id`: exact. It is returned by register and by every webhook; storing it is recommended.
     * `number` + `external_ref`: the generation registered for that order.
     * `number` alone: the current generation. `GET /v1/packages/history` lists all of them.
 
@@ -81,7 +81,7 @@ paths:
       description: |
         At most 40 items. Each item is a 17TRACK register item plus `external_ref` and
         `new_generation`. An accepted item is `TRACKING`, or `REGISTERING` when the
-        17TRACK call was queued for retry (the result arrives via callback). Items that
+        17TRACK call was queued for retry (the result arrives via webhook). Items that
         need a carrier are rejected with -18019903; register them again with `carrier`.
       requestBody:
         required: true
@@ -232,6 +232,7 @@ paths:
       operationId: listPackages
       summary: List packages (current generations unless include_superseded)
       parameters:
+        - { name: package_ids, in: query, schema: { type: string }, description: Comma-separated package_ids; selects exactly these generations, superseded ones included. }
         - { name: status, in: query, schema: { type: string }, description: Comma-separated 17TRACK main statuses. }
         - { name: carrier, in: query, schema: { type: integer } }
         - { name: external_ref, in: query, schema: { type: string } }
@@ -359,7 +360,10 @@ paths:
       tags: [meta]
       operationId: applyWebhook
       summary: Gateway fallback for 17TRACK pushes (raw 17TRACK webhook body)
-      description: Unlike other routes, any failure is non-2xx so the gateway retries.
+      description: >-
+        Tracking data is applied to the current generation whatever its subscription status
+        (archived ones are restored first); only REGISTERING / TRACKING generations change
+        subscription status. Unlike other routes, any failure is non-2xx so the gateway retries.
       requestBody:
         required: true
         content:
@@ -398,25 +402,25 @@ paths:
       responses:
         '200': { description: OpenAPI YAML }
 webhooks:
-  shipmentUpdate:
+  packageUpdate:
     post:
-      summary: Package update callback (POST to SHIPMENT_CALLBACK_URL)
+      summary: Package update webhook (POST to WEBHOOK_URL)
       description: |
         Sent only when a generation's events or status / subscription / carrier / return
         state changed. Delivery is at-least-once and may arrive out of order, so drop
         payloads whose `occurred_at` is older than the state already applied for that
         `package_id`. Answer 2xx; any other status is retried.
       parameters:
-        - name: X-Tracking-Callback-Secret
+        - name: X-Webhook-Secret
           in: header
           required: false
           schema: { type: string }
-          description: Equals SHIPMENT_CALLBACK_SECRET when configured.
+          description: Equals WEBHOOK_SECRET when configured.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/CallbackPayload' }
+            schema: { $ref: '#/components/schemas/WebhookPayload' }
       responses:
         '200': { description: Accepted }
 components:
@@ -721,7 +725,7 @@ components:
                   number: { type: string }
                   carrier: { type: integer }
                   package_id: { type: integer, format: int64 }
-    CallbackPayload:
+    WebhookPayload:
       type: object
       properties:
         package_id: { type: integer, format: int64, description: Generation (batch) id. }

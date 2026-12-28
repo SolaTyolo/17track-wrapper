@@ -2,7 +2,7 @@
 //
 //	api    — HTTP API (+ the /v1/webhooks/17track sync fallback)
 //	worker — cron jobs (sync / stop / retrack / retry-registering / archive) and the
-//	         event-bus consumers (17TRACK pushes, register retries, shipment callbacks)
+//	         event-bus consumers (17TRACK pushes, register retries, webhooks)
 //
 // TRACKING_ROLE=api|worker|all selects it; when unset the role follows the executable
 // name (tracking-worker → worker, anything else → api).
@@ -22,11 +22,11 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/SolaTyolo/17track-wrapper/internal/application"
-	"github.com/SolaTyolo/17track-wrapper/internal/callback"
 	"github.com/SolaTyolo/17track-wrapper/internal/domain"
 	"github.com/SolaTyolo/17track-wrapper/internal/httpapi"
 	"github.com/SolaTyolo/17track-wrapper/internal/infrastructure"
 	"github.com/SolaTyolo/17track-wrapper/internal/migrate"
+	"github.com/SolaTyolo/17track-wrapper/internal/webhook"
 	"github.com/SolaTyolo/17track-wrapper/pkg/config"
 	"github.com/SolaTyolo/17track-wrapper/pkg/event"
 	"github.com/SolaTyolo/17track-wrapper/pkg/event/asynqprovider"
@@ -62,27 +62,24 @@ func main() {
 	}
 
 	// No in-memory fallback: only the worker role consumes the bus, so without Redis
-	// register retries and callbacks run inline instead of being queued for nobody.
+	// register retries and webhooks run inline instead of being queued for nobody.
 	var bus event.Provider
 	if b, err := asynqprovider.New(config.RedisURL(), asynqprovider.WithTaskType(config.EventTaskType())); err != nil {
 		if config.IsProduction() {
 			blog.Fatalf("event bus: %v", err)
 		}
-		wlog.Warn("event bus unavailable; register retries and callbacks run inline", "err", err.Error())
+		wlog.Warn("event bus unavailable; register retries and webhooks run inline", "err", err.Error())
 	} else {
 		bus = b
 		defer func() { _ = b.Close() }()
 		wlog.Info("event bus ready", "task_type", config.EventTaskType())
 	}
 
-	track17Client := track17.WithSharedLimit(track17.NewClientForAppEnv(), rdb, "track17:ratelimit")
+	track17Client := track17.WithSharedLimit(track17.NewClientFromEnv(), rdb, "track17:ratelimit")
 
 	var cold domain.ColdStore
-	archiveBucket := config.Env("TRACKING_ARCHIVE_BUCKET", "")
-	if archiveBucket == "" {
-		archiveBucket = config.S3DiskBucket()
-	}
-	if strings.EqualFold(config.Env("ARCHIVE_ENABLED", "false"), "true") && archiveBucket != "" {
+	if strings.EqualFold(config.Env("ARCHIVE_ENABLED", "false"), "true") {
+		archiveBucket := config.S3Bucket()
 		s3c, err := s3store.New(s3store.Config{
 			Endpoint:       config.S3Endpoint(),
 			Region:         config.S3Region(),
@@ -95,7 +92,7 @@ func main() {
 			blog.Fatalf("s3 archive (%s): %v", archiveBucket, err)
 		}
 		if !s3c.Configured() {
-			blog.Fatalf("s3 archive (%s): set S3_ENDPOINT, S3_ACCESS_KEY, S3_SECRET_KEY", archiveBucket)
+			blog.Fatalf("s3 archive (%s): set S3_ENDPOINT, S3_ACCESS_KEY, S3_SECRET_KEY, S3_BUCKET", archiveBucket)
 		}
 		cold = infrastructure.NewS3Archive(s3c)
 		wlog.Info("archive store ready", "backend", "s3", "bucket", archiveBucket, "endpoint", config.S3Endpoint())
@@ -129,21 +126,21 @@ func main() {
 		svc.WithRegisterQueue(infrastructure.NewRegisterQueue(bus))
 	}
 
-	projector := &callback.ShipmentProjector{
-		URL:    strings.TrimSpace(config.Env("SHIPMENT_CALLBACK_URL", "")),
-		Secret: config.Env("SHIPMENT_CALLBACK_SECRET", ""),
+	sender := &webhook.Sender{
+		URL:    strings.TrimSpace(config.Env("WEBHOOK_URL", "")),
+		Secret: config.Env("WEBHOOK_SECRET", ""),
 	}
-	if projector.URL != "" {
+	if sender.URL != "" {
 		if bus != nil {
-			// The worker role delivers to SHIPMENT_CALLBACK_URL with retries.
-			svc.AddObserver(&callback.QueuedProjector{Bus: bus})
+			// The worker role delivers to WEBHOOK_URL with retries.
+			svc.AddObserver(&webhook.Queued{Bus: bus})
 		} else {
-			svc.AddObserver(projector)
+			svc.AddObserver(sender)
 		}
 	}
 
 	if role == roleWorker || role == roleAll {
-		w := &worker{svc: svc, bus: bus, projector: projector, archive: cold != nil}
+		w := &worker{svc: svc, bus: bus, webhook: sender, archive: cold != nil}
 		if err := w.start(ctx); err != nil {
 			blog.Fatalf("worker: %v", err)
 		}

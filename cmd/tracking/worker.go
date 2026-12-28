@@ -10,9 +10,9 @@ import (
 	"github.com/robfig/cron/v3"
 
 	"github.com/SolaTyolo/17track-wrapper/internal/application"
-	"github.com/SolaTyolo/17track-wrapper/internal/callback"
 	"github.com/SolaTyolo/17track-wrapper/internal/domain"
 	"github.com/SolaTyolo/17track-wrapper/internal/infrastructure"
+	"github.com/SolaTyolo/17track-wrapper/internal/webhook"
 	"github.com/SolaTyolo/17track-wrapper/pkg/config"
 	"github.com/SolaTyolo/17track-wrapper/pkg/cronlock"
 	"github.com/SolaTyolo/17track-wrapper/pkg/event"
@@ -27,10 +27,10 @@ const (
 
 // worker runs cron jobs and event-bus consumers against the in-process service.
 type worker struct {
-	svc       *application.Service
-	bus       event.Provider
-	projector *callback.ShipmentProjector
-	archive   bool
+	svc     *application.Service
+	bus     event.Provider
+	webhook *webhook.Sender
+	archive bool
 
 	cron   *cron.Cron
 	locker *cronlock.Locker
@@ -62,7 +62,7 @@ func (w *worker) start(ctx context.Context) error {
 	w.cron.Start()
 
 	if w.bus == nil {
-		wlog.Warn("event bus unavailable: 17TRACK pushes, register retries and callbacks are not consumed")
+		wlog.Warn("event bus unavailable: 17TRACK pushes, register retries and webhooks are not consumed")
 		return nil
 	}
 	webhookCh, err := event.Channel(event.SourceExternal, "17track")
@@ -79,15 +79,15 @@ func (w *worker) start(ctx context.Context) error {
 		}
 		return w.svc.ProcessRegisterJob(ctx, job)
 	})
-	if w.projector.URL == "" {
-		wlog.Warn("SHIPMENT_CALLBACK_URL empty: queued shipment callbacks are dropped")
+	if w.webhook.URL == "" {
+		wlog.Warn("WEBHOOK_URL empty: queued webhooks are dropped")
 	}
-	w.subscribe(ctx, callback.QueueChannel(), func(ctx context.Context, raw json.RawMessage) error {
-		var body callback.Payload
+	w.subscribe(ctx, webhook.QueueChannel(), func(ctx context.Context, raw json.RawMessage) error {
+		var body webhook.Payload
 		if err := json.Unmarshal(raw, &body); err != nil {
-			return fmt.Errorf("decode callback: %v: %w", err, event.ErrPermanent)
+			return fmt.Errorf("decode webhook: %v: %w", err, event.ErrPermanent)
 		}
-		return w.projector.Deliver(ctx, body)
+		return w.webhook.Deliver(ctx, body)
 	})
 	return nil
 }

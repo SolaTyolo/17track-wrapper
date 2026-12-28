@@ -1,4 +1,4 @@
-package callback
+package webhook
 
 import (
 	"bytes"
@@ -14,21 +14,21 @@ import (
 	"github.com/SolaTyolo/17track-wrapper/pkg/event"
 )
 
-const queueSource = "shipment_callback"
+const queueSource = "tracking_webhook"
 
-// ShipmentProjector POSTs package updates to the backend shipment projection URL.
-type ShipmentProjector struct {
+// Sender POSTs package updates to the configured webhook URL.
+type Sender struct {
 	URL    string
 	Secret string
 	Client *http.Client
 }
 
 var (
-	_ application.Observer = (*ShipmentProjector)(nil)
-	_ application.Observer = (*QueuedProjector)(nil)
+	_ application.Observer = (*Sender)(nil)
+	_ application.Observer = (*Queued)(nil)
 )
 
-// Payload is the body POSTed to SHIPMENT_CALLBACK_URL; sent only when a package's
+// Payload is the body POSTed to WEBHOOK_URL; sent only when a package's
 // events or status / subscription / carrier / return state changed.
 type Payload struct {
 	// PackageID identifies the generation (tracking numbers can be recycled).
@@ -83,7 +83,7 @@ func BuildPayload(u application.Update) (Payload, error) {
 	return body, nil
 }
 
-func (p *ShipmentProjector) OnTrackingUpdate(ctx context.Context, u application.Update) error {
+func (p *Sender) OnTrackingUpdate(ctx context.Context, u application.Update) error {
 	body, err := BuildPayload(u)
 	if err != nil {
 		return err
@@ -92,7 +92,7 @@ func (p *ShipmentProjector) OnTrackingUpdate(ctx context.Context, u application.
 }
 
 // Deliver POSTs body to URL; a non-2xx response is an error so callers can retry.
-func (p *ShipmentProjector) Deliver(ctx context.Context, body Payload) error {
+func (p *Sender) Deliver(ctx context.Context, body Payload) error {
 	url := strings.TrimSpace(p.URL)
 	if url == "" {
 		return nil
@@ -111,7 +111,7 @@ func (p *ShipmentProjector) Deliver(ctx context.Context, body Payload) error {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if s := strings.TrimSpace(p.Secret); s != "" {
-		req.Header.Set("X-Tracking-Callback-Secret", s)
+		req.Header.Set("X-Webhook-Secret", s)
 	}
 	resp, err := cli.Do(req)
 	if err != nil {
@@ -119,18 +119,18 @@ func (p *ShipmentProjector) Deliver(ctx context.Context, body Payload) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("shipment callback %s: status %d", url, resp.StatusCode)
+		return fmt.Errorf("webhook %s: status %d", url, resp.StatusCode)
 	}
 	return nil
 }
 
-// QueuedProjector enqueues payloads on the event bus; the worker role delivers them via
-// ShipmentProjector with provider retries, so a backend outage does not drop updates.
-type QueuedProjector struct {
+// Queued enqueues payloads on the event bus; the worker role delivers them via
+// Sender with provider retries, so a receiver outage does not drop updates.
+type Queued struct {
 	Bus event.Provider
 }
 
-func (q *QueuedProjector) OnTrackingUpdate(ctx context.Context, u application.Update) error {
+func (q *Queued) OnTrackingUpdate(ctx context.Context, u application.Update) error {
 	body, err := BuildPayload(u)
 	if err != nil {
 		return err
@@ -142,7 +142,7 @@ func (q *QueuedProjector) OnTrackingUpdate(ctx context.Context, u application.Up
 	return q.Bus.Publish(ctx, ch, event.InternalBiz(""), body)
 }
 
-// QueueChannel is the event channel consumed by the worker's callback deliverer.
+// QueueChannel is the event channel consumed by the worker's webhook deliverer.
 func QueueChannel() string {
 	ch, _ := event.Channel(event.SourceInternal, queueSource)
 	return ch

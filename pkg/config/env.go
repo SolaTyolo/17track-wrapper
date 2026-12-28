@@ -36,14 +36,22 @@ func AppEnv() string {
 	return normalizeAppEnv(Env("APP_ENV", "local"))
 }
 
+func normalizeAppEnv(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "production", "prod":
+		return "production"
+	case "develop", "development", "dev", "test", "staging":
+		return "develop"
+	case "local", "":
+		return "local"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
 // IsProduction reports whether APP_ENV is production (or prod).
 func IsProduction() bool {
 	return AppEnv() == "production"
-}
-
-// EnableMock reports whether ENABLE_MOCK is set (append nop carrier, local mock UX).
-func EnableMock() bool {
-	return EnvBool("ENABLE_MOCK", false)
 }
 
 // EventTaskType is the Asynq task type used for the shared event bus
