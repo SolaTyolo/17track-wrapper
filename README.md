@@ -47,7 +47,7 @@ Carriers reuse numbers, so each `tracking.package` row is one **generation** of 
 
 ## Archive
 
-With `ARCHIVE_ENABLED=true`, the worker moves the events of inactive packages (not `REGISTERING` / `TRACKING`) untouched for `ARCHIVE_RETENTION_DAYS` (default 100) to S3-compatible storage (`S3_ENDPOINT`, `S3_BUCKET` + keys) at `tracking-events/<number>/<package_id>.json` and deletes the hot event rows. The package row itself (with `archive_key`) stays in Postgres, so every lookup above still resolves the generation. Archived events stay readable without restoring; `POST /v1/packages/restore` (or a refresh) brings them back and restarts the retention clock.
+With `ARCHIVE_ENABLED=true`, the worker moves the events of inactive packages (not `REGISTERING` / `TRACKING`) untouched for `ARCHIVE_RETENTION_DAYS` (default 100) to S3-compatible storage (`S3_ENDPOINT`, `S3_BUCKET` + keys, path-style) at `tracking-events/<number>/<package_id>.json` and deletes the hot event rows. The package row itself (with `archive_key`) stays in Postgres, so every lookup above still resolves the generation. Archived events stay readable without restoring; `POST /v1/packages/restore` (or a refresh) brings them back and restarts the retention clock.
 
 ## Webhook
 

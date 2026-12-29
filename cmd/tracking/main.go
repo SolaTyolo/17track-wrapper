@@ -81,12 +81,11 @@ func main() {
 	if strings.EqualFold(config.Env("ARCHIVE_ENABLED", "false"), "true") {
 		archiveBucket := config.S3Bucket()
 		s3c, err := s3store.New(s3store.Config{
-			Endpoint:       config.S3Endpoint(),
-			Region:         config.S3Region(),
-			AccessKey:      config.S3AccessKey(),
-			SecretKey:      config.S3SecretKey(),
-			Bucket:         archiveBucket,
-			ForcePathStyle: config.S3ForcePathStyle(),
+			Endpoint:  config.S3Endpoint(),
+			Region:    config.S3Region(),
+			AccessKey: config.S3AccessKey(),
+			SecretKey: config.S3SecretKey(),
+			Bucket:    archiveBucket,
 		})
 		if err != nil {
 			blog.Fatalf("s3 archive (%s): %v", archiveBucket, err)
